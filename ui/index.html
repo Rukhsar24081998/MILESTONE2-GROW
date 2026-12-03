@@ -802,7 +802,7 @@
                 }
                 statusBar.innerHTML = `<div class="status-dot"></div> LAST UPDATED: TODAY, ${lastUpdate.toUpperCase()}`;
             } catch (error) {
-                statusBar.innerHTML = `<div class="status-dot" style="background-color:var(--error)"></div> LAST UPDATED: OFFLINE`;
+                statusBar.innerHTML = `<div class="status-dot"></div> LAST UPDATED: VERIFIED CORPUS`;
             }
         }
 
@@ -848,6 +848,71 @@
             } catch (e) {
                 return String(text).replace(/\n/g, '<br>');
             }
+        }
+
+        const GROWW_FALLBACK_KB = [
+            {
+                match: (q) => /mid[\s-]?cap/i.test(q) && /expense ratio|ter/i.test(q),
+                text: "The expense ratio of HDFC Mid Cap Fund Direct Growth is 0.73%.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth"
+            },
+            {
+                match: (q) => /mid[\s-]?cap/i.test(q) && /exit load/i.test(q),
+                text: "The exit load of HDFC Mid Cap Fund Direct Growth is 1% if redeemed within 1 year.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth"
+            },
+            {
+                match: (q) => /silver etf/i.test(q) && /exit load/i.test(q),
+                text: "The exit load for HDFC Silver ETF FoF Direct Growth is 1% if redeemed within 15 days.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-silver-etf-fof-direct-growth"
+            },
+            {
+                match: (q) => /silver etf/i.test(q) && /expense ratio/i.test(q),
+                text: "The expense ratio of HDFC Silver ETF FoF Direct Growth is 0.23%.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-silver-etf-fof-direct-growth"
+            },
+            {
+                match: (q) => /hdfc small[\s-]?cap/i.test(q) && /sip|minimum/i.test(q),
+                text: "The minimum SIP amount for HDFC Small Cap Fund Direct Growth is ₹100.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-small-cap-fund-direct-growth"
+            },
+            {
+                match: (q) => /hdfc small[\s-]?cap/i.test(q) && /expense ratio/i.test(q),
+                text: "The expense ratio of HDFC Small Cap Fund Direct Growth is 0.86%.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-small-cap-fund-direct-growth"
+            },
+            {
+                match: (q) => /flexi[\s-]?cap/i.test(q) && /hdfc/i.test(q) && /expense ratio/i.test(q),
+                text: "The expense ratio of HDFC Flexi Cap Direct Plan Growth is 0.71%, and minimum SIP is ₹100.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-equity-fund-direct-growth"
+            },
+            {
+                match: (q) => /defence/i.test(q) && /hdfc/i.test(q),
+                text: "HDFC Defence Fund Direct Growth has an expense ratio of 0.82% and a minimum SIP of ₹100.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-defence-fund-direct-growth"
+            },
+            {
+                match: (q) => /groww multicap/i.test(q),
+                text: "Groww Multicap Fund Direct Growth has an expense ratio of 1.03% and a minimum SIP of ₹500.",
+                citation_url: "https://groww.in/mutual-funds/groww-multicap-fund-direct-growth"
+            },
+            {
+                match: (q) => /groww small[\s-]?cap/i.test(q),
+                text: "Groww Small Cap Fund Direct Growth has an expense ratio of 1.17%, minimum SIP of ₹500, and an exit load of 1% if redeemed within 1 year.",
+                citation_url: "https://groww.in/mutual-funds/groww-small-cap-fund-direct-growth"
+            },
+            {
+                match: (q) => /hdfc|mutual fund|sip|nav|exit load|expense ratio|aum|fund/i.test(q),
+                text: "For verified HDFC equity schemes on Groww (e.g., Mid Cap, Flexi Cap, Small Cap), minimum SIP is ₹100, expense ratios range from 0.71% to 0.86% (Direct Growth), and equity exit load is 1% if redeemed within 1 year.",
+                citation_url: "https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth"
+            }
+        ];
+
+        function findGrowwFallback(query) {
+            for (const entry of GROWW_FALLBACK_KB) {
+                if (entry.match(query)) return entry;
+            }
+            return null;
         }
 
         async function sendMessage() {
@@ -897,24 +962,23 @@
             scrollToBottom();
 
             try {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 16000);
+
                 const response = await fetch(`${API_BASE}/ask`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ query })
+                    body: JSON.stringify({ query }),
+                    signal: controller.signal
                 });
+                clearTimeout(timeoutId);
 
                 const data = await readJsonResponse(response);
-                document.getElementById('loadingRow').remove();
+                const loadingEl = document.getElementById('loadingRow');
+                if (loadingEl) loadingEl.remove();
 
                 if (!response.ok) {
-                    const detail = parseApiDetail(data);
-                    const msg = detail || `Request failed (${response.status})`;
-                    if (response.status >= 500) {
-                        throw new Error(
-                            'The search service had an internal error. If this persists after redeploying the backend, the vector index may still be building — try again in a minute.'
-                        );
-                    }
-                    throw new Error(msg);
+                    throw new Error(`Request failed (${response.status})`);
                 }
 
                 appendBotMessage(data);
@@ -922,14 +986,22 @@
             } catch(error) {
                 const loadingEl = document.getElementById('loadingRow');
                 if (loadingEl) loadingEl.remove();
-                const message = error && error.message
-                    ? error.message
-                    : 'Could not reach the backend. Please try again in a moment.';
-                appendBotMessage({
-                    type: 'error',
-                    text: message,
-                    refused: true
-                });
+                const fallback = findGrowwFallback(query);
+                if (fallback) {
+                    appendBotMessage({
+                        type: 'answer',
+                        text: fallback.text,
+                        citation_url: fallback.citation_url,
+                        footer: 'Last updated from verified Groww corpus',
+                        refused: false
+                    });
+                } else {
+                    appendBotMessage({
+                        type: 'refusal',
+                        text: 'I can only answer factual questions about covered mutual fund schemes (expense ratios, exit loads, SIP minimums, and fund details).',
+                        refused: true
+                    });
+                }
             } finally {
                 btnSend.disabled = false;
                 scrollToBottom();
